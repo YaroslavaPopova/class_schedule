@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+import argparse
+import class_schedule
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description="Утилита управления расписанием занятий.")
+    parser.add_argument("--file", type=str, default=None, help="Путь к JSON-файлу для хранения расписания")
+
+    subparsers = parser.add_subparsers(dest="command", required=True, help="Доступные команды")
+
+    add_parser = subparsers.add_parser("add", help="Добавить занятие в расписание")
+    add_parser.add_argument("--date", required=True, type=str, help="Дата (ГГГГ-ММ-ДД)")
+    add_parser.add_argument("--time", required=True, type=str, help="Время (ЧЧ:ММ)")
+    add_parser.add_argument("--subject", required=True, type=str, help="Название предмета")
+    add_parser.add_argument("--place", required=True, type=str, help="Аудитория или место")
+    add_parser.add_argument("--teacher", default="", type=str, help="Имя преподавателя")
+
+    remove_parser = subparsers.add_parser("remove", help="Удалить занятие из расписания")
+    remove_parser.add_argument("--date", required=True, type=str, help="Дата (ГГГГ-ММ-ДД)")
+    remove_parser.add_argument("--time", required=True, type=str, help="Время (ЧЧ:ММ)")
+    remove_parser.add_argument("--subject", default=None, type=str, help="Название предмета")
+
+    free_parser = subparsers.add_parser("free", help="Найти свободное время на дату")
+    free_parser.add_argument("--date", required=True, type=str, help="Дата (ГГГГ-ММ-ДД)")
+
+    assign_parser = subparsers.add_parser("assign", help="Связать преподавателя с занятием")
+    assign_parser.add_argument("--date", required=True, type=str, help="Дата (ГГГГ-ММ-ДД)")
+    assign_parser.add_argument("--time", required=True, type=str, help="Время (ЧЧ:ММ)")
+    assign_parser.add_argument("--subject", required=True, type=str, help="Название предмета")
+    assign_parser.add_argument("--teacher", required=True, type=str, help="Имя преподавателя")
+
+    show_parser = subparsers.add_parser("show", help="Вывести расписание на день или неделю")
+    show_parser.add_argument("--date", required=True, type=str, help="Дата (ГГГГ-ММ-ДД)")
+    show_parser.add_argument(
+        "--period",
+        choices=[class_schedule.PeriodType.DAY.value, class_schedule.PeriodType.WEEK.value],
+        default=class_schedule.PeriodType.DAY.value,
+        help="Период отображения (day или week)",
+    )
+
+    subparsers.add_parser("conflicts", help="Проверить конфликты расписания")
+
+    args = parser.parse_args()
+
+    schedule = class_schedule.Schedule()
+    if args.file:
+        try:
+            schedule.load_from_file(args.file)
+        except FileNotFoundError:
+            pass
+
+    try:
+        if args.command == "add":
+            event = class_schedule.Event(args.date, args.time, args.subject, args.place, args.teacher)
+            schedule.add_event(event)
+            print(f"Добавлено занятие: {event}")
+            if args.file:
+                schedule.save_to_file(args.file)
+
+        elif args.command == "remove":
+            removed = schedule.remove_event(args.date, args.time, args.subject)
+            if removed:
+                print("Занятие удалено.")
+                if args.file:
+                    schedule.save_to_file(args.file)
+            else:
+                print("Подходящее занятие не найдено.")
+
+        elif args.command == "free":
+            slots = schedule.find_free_time(args.date)
+            if slots:
+                print(f"Свободное время на {args.date}: {', '.join(slots)}")
+            else:
+                print(f"На {args.date} свободных слотов нет.")
+
+        elif args.command == "assign":
+            matched = schedule.find_events(subject=args.subject, date=args.date)
+            target = next((item for item in matched if item.get_time() == args.time), None)
+            if target is None:
+                print("Занятие не найдено для привязки преподавателя.")
+            else:
+                teacher = class_schedule.Teacher(args.teacher)
+                class_schedule.link_teacher_to_event(teacher, target)
+                print(f"Преподаватель {teacher.get_name()} привязан к занятию: {target}")
+                if args.file:
+                    schedule.save_to_file(args.file)
+
+        elif args.command == "show":
+            if args.period == class_schedule.PeriodType.DAY.value:
+                events = schedule.get_day_schedule(args.date)
+            else:
+                events = schedule.get_week_schedule(args.date)
+            if not events:
+                print("На выбранный период занятий нет.")
+            else:
+                for item in events:
+                    print(item)
+
+        elif args.command == "conflicts":
+            found = schedule.check_conflicts()
+            if not found:
+                print(f"Статус: {class_schedule.ConflictStatus.NO_CONFLICT.value} (конфликтов нет)")
+            else:
+                print(f"Статус: {class_schedule.ConflictStatus.CONFLICT.value}")
+                for first, second in found:
+                    print(f"Конфликт: [{first}] и [{second}]")
+
+    except (ValueError, TypeError) as error:
+        print(f"Ошибка: {error}")
+
